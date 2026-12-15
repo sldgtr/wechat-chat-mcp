@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "微信聊天归档 MCP",
+    "description": "连接本地 wechat-chat stdio 服务，让智能体抓取、归档、搜索并导出当前打开的微信聊天记录。"
+  }
+}

@@ -1,0 +1,14 @@
+# Merge into ~/.codex/config.toml (or .codex/config.toml in a project).
+# Replace the placeholder checkout paths with your own.
+
+[mcp_servers.wechat-chat]
+command = "C:\\path\\to\\wechat-chat-mcp\\.venv\\Scripts\\python.exe"
+args = ["C:\\path\\to\\wechat-chat-mcp\\server.py"]
+startup_timeout_sec = 20
+tool_timeout_sec = 120
+
+[mcp_servers.wechat-chat.env]
+WECHAT_CHAT_DB_PATH = "C:\\path\\to\\wechat-chat-mcp\\data\\chat.db"
+GUIPILOT_URL = "http://127.0.0.1:38420"
+# WECHAT_OCR_LANGUAGE = "zh"
+# GUIPILOT_TOKEN = "set-in-your-local-config-only"

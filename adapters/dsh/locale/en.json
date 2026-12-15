@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WeChat Chat MCP",
+    "description": "Connects the local wechat-chat stdio server so the agent can capture, archive, search, and export the currently open WeChat chat."
+  }
+}

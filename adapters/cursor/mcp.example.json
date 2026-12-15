@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "wechat-chat": {
+      "command": "C:\\path\\to\\wechat-chat-mcp\\.venv\\Scripts\\python.exe",
+      "args": [
+        "C:\\path\\to\\wechat-chat-mcp\\server.py"
+      ],
+      "env": {
+        "WECHAT_CHAT_DB_PATH": "C:\\path\\to\\wechat-chat-mcp\\data\\chat.db",
+        "GUIPILOT_URL": "http://127.0.0.1:38420"
+      }
+    }
+  }
+}

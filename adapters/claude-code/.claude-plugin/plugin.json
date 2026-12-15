@@ -1,0 +1,9 @@
+{
+  "name": "wechat-chat",
+  "version": "1.0.0",
+  "description": "Read-only MCP server for archiving and searching the currently open WeChat chat on Windows.",
+  "author": {
+    "name": "wechat-chat-mcp contributors"
+  },
+  "license": "MIT"
+}

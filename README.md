@@ -43,6 +43,18 @@ Use any MCP host that supports stdio servers. Example (`mcpServers` format; adju
 }
 ```
 
+## Harness adapters
+
+Ready-made configurations live under [`adapters/`](adapters). Replace the placeholder checkout and Python paths with your own before use.
+
+| Harness | Files | How to use |
+| --- | --- | --- |
+| DSH | [`adapters/dsh/`](adapters/dsh) | Configuration-only `@deepseek-ai/dsh-mcp-client` stdio bundle. Edit `cordis.patch.yml` (`command`, `args`, `env`) and install the folder with DSH `plugin_manager` (`install_bundle`). |
+| Codex | [`adapters/codex/config.toml.example`](adapters/codex/config.toml.example), [`adapters/codex/SKILL.md`](adapters/codex/SKILL.md) | Merge `[mcp_servers.wechat-chat]` into `~/.codex/config.toml`; copy `SKILL.md` to `~/.codex/skills/wechat-chat/`. |
+| Claude Code | [`adapters/claude-code/`](adapters/claude-code) | Plugin folder containing `.mcp.json`, `.claude-plugin/plugin.json`, and `skills/wechat-chat/SKILL.md`. Load it as a plugin or merge `.mcp.json` into your project. |
+| OpenCode | [`adapters/opencode/opencode.example.json`](adapters/opencode/opencode.example.json), [`adapters/opencode/skills/wechat-chat/SKILL.md`](adapters/opencode/skills/wechat-chat/SKILL.md) | Merge `mcp.wechat-chat` into `opencode.json`; copy the skill to your OpenCode skills directory. |
+| Cursor | [`adapters/cursor/mcp.example.json`](adapters/cursor/mcp.example.json) | Merge `mcpServers.wechat-chat` into `.cursor/mcp.json`. |
+
 ## Tools
 
 | Tool | Purpose |
@@ -177,6 +189,18 @@ python -m venv .venv
   }
 }
 ```
+
+## 各宿主适配配置
+
+[`adapters/`](adapters) 下提供了各客户端的现成配置，使用前请把示例里的占位路径换成你自己的仓库和 Python 路径。
+
+| 宿主 | 文件 | 用法 |
+| --- | --- | --- |
+| DSH | [`adapters/dsh/`](adapters/dsh) | 仅配置的 `@deepseek-ai/dsh-mcp-client` stdio bundle。修改 `cordis.patch.yml` 里的 `command`、`args`、`env`，再用 DSH 的 `plugin_manager`（`install_bundle`）安装该目录。 |
+| Codex | [`adapters/codex/config.toml.example`](adapters/codex/config.toml.example)、[`adapters/codex/SKILL.md`](adapters/codex/SKILL.md) | 把 `[mcp_servers.wechat-chat]` 合并进 `~/.codex/config.toml`；把 `SKILL.md` 复制到 `~/.codex/skills/wechat-chat/`。 |
+| Claude Code | [`adapters/claude-code/`](adapters/claude-code) | 插件目录，包含 `.mcp.json`、`.claude-plugin/plugin.json` 和 `skills/wechat-chat/SKILL.md`；按插件加载，或把 `.mcp.json` 合并到项目里。 |
+| OpenCode | [`adapters/opencode/opencode.example.json`](adapters/opencode/opencode.example.json)、[`adapters/opencode/skills/wechat-chat/SKILL.md`](adapters/opencode/skills/wechat-chat/SKILL.md) | 把 `mcp.wechat-chat` 合并进 `opencode.json`；把技能目录复制到 OpenCode 的 skills 目录。 |
+| Cursor | [`adapters/cursor/mcp.example.json`](adapters/cursor/mcp.example.json) | 把 `mcpServers.wechat-chat` 合并进 `.cursor/mcp.json`。 |
 
 ## 工具
 

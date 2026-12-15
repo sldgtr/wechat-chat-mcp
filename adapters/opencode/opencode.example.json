@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "wechat-chat": {
+      "type": "local",
+      "command": [
+        "C:\\path\\to\\wechat-chat-mcp\\.venv\\Scripts\\python.exe",
+        "C:\\path\\to\\wechat-chat-mcp\\server.py"
+      ],
+      "environment": {
+        "WECHAT_CHAT_DB_PATH": "C:\\path\\to\\wechat-chat-mcp\\data\\chat.db",
+        "GUIPILOT_URL": "http://127.0.0.1:38420"
+      },
+      "enabled": true
+    }
+  }
+}
