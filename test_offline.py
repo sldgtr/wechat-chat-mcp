@@ -35,6 +35,7 @@ class Offline(unittest.TestCase):
         self.s = s = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(s)
         self.capture_screen = s.capture_screen
+        self.press_key = s.press_key
         for obj, attr in [(s, "_request"), (s, "focus_chat"), (s, "press_key"),
                           (s, "list_wechat_windows"), (s, "capture_screen"),
                           (s.subprocess, "run"), (s.time, "sleep")]:
@@ -144,11 +145,24 @@ class Offline(unittest.TestCase):
                 with self.assertRaisesRegex(s.PilotError, "window changed"):
                     self.capture_screen(1, "Alice")
 
+    def test_stop_paging_as_soon_as_the_window_changes(self):
+        s = self.s
+        for replacement in [window("Bob"), {**window("Alice"), "pid": 2}]:
+            original = {**window("Alice"), "pid": 1}
+            s.list_wechat_windows.side_effect = [[original]] * 4 + [[replacement]]
+            with patch.object(s, "press_key", self.press_key), patch.object(s, "pilot_call") as send:
+                with self.assertRaisesRegex(s.PilotError, "window changed"):
+                    self.rebuild()
+                self.assertEqual([call.args[0] for call in send.call_args_list], ["gui_keys"] * 2)
+                s.capture_screen.assert_not_called()
+                self.assertEqual(self.before, self.snapshot())
+
     def test_reused_handle_cannot_replace_archive_or_redirect_input(self):
         s = self.s
         s.list_wechat_windows.side_effect = [[window("Alice")], [window("Bob")]]
         with self.assertRaisesRegex(s.PilotError, "window changed"):
             self.rebuild()
+        s.focus_chat.assert_not_called()
         s.press_key.assert_not_called()
         s.list_wechat_windows.side_effect = None
         s.capture_screen.return_value = {**screen("wrong chat"), "title": "Bob"}

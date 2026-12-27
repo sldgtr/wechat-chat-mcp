@@ -559,8 +559,9 @@ def focus_chat(hwnd: int | str, width: int, height: int,
                              "space": "window"}, timeout=15.0)
 
 
-def press_key(hwnd: int | str, key: str, times: int = 1) -> None:
+def press_key(hwnd: int | str, key: str, times: int = 1, *, check_target) -> None:
     for _ in range(max(1, int(times))):
+        check_target()
         pilot_call("gui_keys", {"target": {"hwnd": hwnd}, "keys": key}, timeout=15.0)
         time.sleep(0.03)
 
@@ -906,7 +907,9 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
     staged = []
 
     def check_target():
-        if _norm_contact(resolve_window(hwnd_val).get("title")) != title:
+        current = resolve_window(hwnd_val)
+        if (_norm_contact(current.get("title")) != title
+                or current.get("pid") != win.get("pid")):
             raise PilotError("Chat window changed during backfill.")
 
     def capture(direction):
@@ -926,10 +929,10 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
     prev_sig = None
     details: list[dict[str, Any]] = []
 
+    check_target()
     focus_chat(hwnd_val, width, height, pane)
     if start_at_bottom:
-        check_target()
-        press_key(hwnd_val, "pagedown", 40)  # start from the newest message
+        press_key(hwnd_val, "pagedown", 40, check_target=check_target)
         time.sleep(0.6)
         check_target()
         focus_chat(hwnd_val, width, height, pane)  # paging can drop the list focus
@@ -946,8 +949,7 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
             check_target()
             focus_chat(hwnd_val, width, height, pane)
             time.sleep(0.35)
-            check_target()
-            press_key(hwnd_val, "up", keys_per_step)
+            press_key(hwnd_val, "up", keys_per_step, check_target=check_target)
             time.sleep(2.2)  # WeChat may load older pages asynchronously
             cap = capture("up")
             sig = cap.get("screen_signature")
@@ -957,13 +959,11 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
                 reached_top = True
                 break
         prev_sig = sig
-        check_target()
-        press_key(hwnd_val, "up", keys_per_step)
+        press_key(hwnd_val, "up", keys_per_step, check_target=check_target)
         time.sleep(0.45)
 
     if restore:
-        check_target()
-        press_key(hwnd_val, "pagedown", min(300, screens + 12))
+        press_key(hwnd_val, "pagedown", min(300, screens + 12), check_target=check_target)
         time.sleep(0.7)
         details.append(capture("down"))
 
