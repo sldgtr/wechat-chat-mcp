@@ -17,7 +17,7 @@ def window(title, hwnd=1):
 
 def screen(*texts):
     return {"messages": [{"side": "left", "text": t} for t in texts],
-            "header": "new header", "hwnd": 1}
+            "header": "new header", "hwnd": 1, "title": "Alice"}
 
 
 class Offline(unittest.TestCase):
@@ -34,6 +34,7 @@ class Offline(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("offline_server", root / "server.py")
         self.s = s = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(s)
+        self.capture_screen = s.capture_screen
         for obj, attr in [(s, "_request"), (s, "focus_chat"), (s, "press_key"),
                           (s, "list_wechat_windows"), (s, "capture_screen"),
                           (s.subprocess, "run"), (s.time, "sleep")]:
@@ -105,6 +106,8 @@ class Offline(unittest.TestCase):
         for title in ("微信", "Weixin", "WeChat"):
             win = window(title)
             s.list_wechat_windows.return_value = [window("Bob", 2), win]
+            with self.assertRaises(s.PilotError):
+                s.resolve_window(contact=title)
             self.assertGreater(s._pane_left(win), 0)
             with self.assertRaises(s.PilotError):
                 self.rebuild(hwnd=1)
@@ -112,9 +115,50 @@ class Offline(unittest.TestCase):
                 self.rebuild()
         s.focus_chat.assert_not_called()
         self.assertEqual(self.before, self.snapshot())
-        s.capture_screen.return_value = screen("new")
+        s.capture_screen.return_value = {**screen("new"), "title": "WeChat"}
         self.assertEqual(self.rebuild(allow_main_window=True)["added"], 1)
         s.capture_screen.assert_called_once_with(1, "Alice")
+
+    def test_capture_decodes_snapshot_and_preserves_chinese_time(self):
+        from PIL import Image
+        s = self.s
+        buf = s.io.BytesIO()
+        Image.new("RGB", (900, 600), "white").save(buf, format="PNG")
+        payload = {
+            "window": window("Alice"),
+            "imageBase64": s.base64.b64encode(buf.getvalue()).decode("ascii"),
+            "ocr": [
+                {"text": "2026年12月1日下午3:05", "rect": {"x": 350, "y": 100, "width": 200, "height": 18}},
+                {"text": "明天见面", "rect": {"x": 90, "y": 160, "width": 100, "height": 20}},
+            ],
+        }
+        with patch.object(s, "pilot_call", return_value=payload):
+            result = self.capture_screen(None, "Alice")
+        self.assertEqual(result["messages"][0]["text"], "明天见面")
+        self.assertEqual(result["messages"][0]["ts"], "2026-12-01T15:05")
+
+    def test_snapshot_from_replaced_window_is_rejected_before_ocr(self):
+        s = self.s
+        for other in [window("Bob"), window("Alice", 2)]:
+            with patch.object(s, "pilot_call", return_value={"window": other}):
+                with self.assertRaisesRegex(s.PilotError, "window changed"):
+                    self.capture_screen(1, "Alice")
+
+    def test_reused_handle_cannot_replace_archive_or_redirect_input(self):
+        s = self.s
+        s.list_wechat_windows.side_effect = [[window("Alice")], [window("Bob")]]
+        with self.assertRaisesRegex(s.PilotError, "window changed"):
+            self.rebuild()
+        s.press_key.assert_not_called()
+        s.list_wechat_windows.side_effect = None
+        s.capture_screen.return_value = {**screen("wrong chat"), "title": "Bob"}
+        with self.assertRaisesRegex(s.PilotError, "window changed"):
+            self.rebuild(start_at_bottom=False)
+        with self.assertRaisesRegex(s.PilotError, "window changed"):
+            s.op_backfill("Alice", None, start_at_bottom=False)
+        self.assertEqual(self.before, self.snapshot())
+        s.list_wechat_windows.return_value = [window("Bob")]
+        self.assertEqual(self.rebuild(hwnd=1)["added"], 1)  # explicit archive alias
 
     def test_false_string_does_not_authorize(self):
         for option in ("reset", "allow_main_window"):

@@ -13,7 +13,7 @@ A small, **read-only** MCP server that captures the currently open WeChat (Windo
 
 - Windows with **WeChat 4.x** installed (process `Weixin.exe`).
 - A running **GuiPilot** host that exposes the HTTP API used here (default `http://127.0.0.1:38420`). The server expects a bearer token in `%LOCALAPPDATA%\GuiPilot\token` (or `GUIPILOT_TOKEN`). If the host is down, the server tries to start the scheduled task named by `GUIPILOT_TASK` (default `GUI Pilot Host`) and reports an error if it cannot connect.
-- Python 3.10+ and [Pillow](https://python-pillow.org/) (`pip install -r requirements.txt`).
+- Python 3.11+ is recommended for [Pillow](https://python-pillow.org/) 13 or later. Python 3.10 uses the older compatibility line. Run `pip install -r requirements.txt`.
 
 > GuiPilot is a separate companion service that provides background window capture, Windows OCR, and posted input (`gui_windows`, `gui_snapshot`, `gui_click`, `gui_keys`). This repository contains only the MCP server; point it at your own GuiPilot host with `GUIPILOT_URL`.
 
@@ -163,7 +163,7 @@ MIT — see [LICENSE](LICENSE).
 
 - Windows，已安装**微信 4.x**（进程 `Weixin.exe`）。
 - 可用的 **GuiPilot** 宿主，提供本工具调用的 HTTP API（默认 `http://127.0.0.1:38420`）。Bearer Token 默认从 `%LOCALAPPDATA%\GuiPilot\token` 读取，也可用 `GUIPILOT_TOKEN` 指定。宿主未运行时，工具会尝试启动 `GUIPILOT_TASK` 指定的计划任务（默认 `GUI Pilot Host`），仍连不上会报错。
-- Python 3.10+ 和 [Pillow](https://python-pillow.org/)（`pip install -r requirements.txt`）。
+- 建议用 Python 3.11 或更新版本，以便安装 [Pillow](https://python-pillow.org/) 13 及以上版本。Python 3.10 仅兼容较旧版本。安装命令为 `pip install -r requirements.txt`。
 
 > GuiPilot 是独立配套服务，提供后台窗口截图、Windows OCR 和按键/点击投递（`gui_windows`、`gui_snapshot`、`gui_click`、`gui_keys`）。本仓库只包含 MCP 服务端，请用 `GUIPILOT_URL` 指向你自己的 GuiPilot 宿主。
 

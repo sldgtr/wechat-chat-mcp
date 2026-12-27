@@ -197,7 +197,8 @@ def resolve_window(hwnd: int | str | None = None,
         wanted = _norm_contact(contact)
         if not wanted:
             raise PilotError("Empty contact name.")
-        matches = [w for w in windows if _norm_contact(w.get("title")) == wanted]
+        matches = [w for w in windows if wanted not in MAIN_TITLES
+                   and _norm_contact(w.get("title")) == wanted]
         if not matches and allow_main_window:
             matches = [w for w in windows if _norm_contact(w.get("title")) in MAIN_TITLES]
         if len(matches) != 1:
@@ -508,6 +509,10 @@ def capture_screen(hwnd: int | str | None, contact: str | None,
             time.sleep(1.0)
     if resp is None:
         raise PilotError(str(last_error or "snapshot failed"))
+    actual = resp.get("window") or {}
+    if (str(actual.get("hwnd", hwnd_val)) != str(hwnd_val)
+            or _norm_contact(actual.get("title", win.get("title"))) != _norm_contact(win.get("title"))):
+        raise PilotError("Chat window changed during capture.")
     ocr = resp.get("ocr") or []
     img = None
     b64 = resp.get("imageBase64")
@@ -848,6 +853,10 @@ def op_capture(contact: str | None, hwnd: int | str | None,
     with db() as conn:
         name = default_contact(conn, contact)
     parsed = capture_screen(hwnd, name, language)
+    return _save_capture(name, parsed, direction)
+
+
+def _save_capture(name: str, parsed: dict[str, Any], direction: str) -> dict[str, Any]:
     with db() as conn:
         contact_row = get_contact(conn, name, parsed.get("header"))
         result = merge_into_db(conn, contact_row["id"], parsed, parsed.get("hwnd"),
@@ -892,14 +901,21 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
             "the message area once."
         )
 
-    if not hwnd_val or width <= 0 or height <= 0:
+    if not hwnd_val or not title or width <= 0 or height <= 0:
         raise PilotError("Invalid backfill window.")
     staged = []
 
+    def check_target():
+        if _norm_contact(resolve_window(hwnd_val).get("title")) != title:
+            raise PilotError("Chat window changed during backfill.")
+
     def capture(direction):
-        if not reset:
-            return op_capture(name, hwnd_val, direction=direction)
+        check_target()
         parsed = capture_screen(hwnd_val, name)
+        if str(parsed.get("hwnd")) != str(hwnd_val) or _norm_contact(parsed.get("title")) != title:
+            raise PilotError("Chat window changed during backfill.")
+        if not reset:
+            return _save_capture(name, parsed, direction)
         if not any((m.get("text") or "").strip() for m in parsed["messages"]):
             raise PilotError("Empty screen during reset. Archive unchanged.")
         staged.append((parsed, direction))
@@ -912,8 +928,10 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
 
     focus_chat(hwnd_val, width, height, pane)
     if start_at_bottom:
+        check_target()
         press_key(hwnd_val, "pagedown", 40)  # start from the newest message
         time.sleep(0.6)
+        check_target()
         focus_chat(hwnd_val, width, height, pane)  # paging can drop the list focus
         time.sleep(0.4)
 
@@ -925,8 +943,10 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
         if i > 0 and sig == prev_sig:
             # the first key batch after a click is sometimes swallowed by Qt;
             # re-focus and try once more before calling it the top
+            check_target()
             focus_chat(hwnd_val, width, height, pane)
             time.sleep(0.35)
+            check_target()
             press_key(hwnd_val, "up", keys_per_step)
             time.sleep(2.2)  # WeChat may load older pages asynchronously
             cap = capture("up")
@@ -937,10 +957,12 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
                 reached_top = True
                 break
         prev_sig = sig
+        check_target()
         press_key(hwnd_val, "up", keys_per_step)
         time.sleep(0.45)
 
     if restore:
+        check_target()
         press_key(hwnd_val, "pagedown", min(300, screens + 12))
         time.sleep(0.7)
         details.append(capture("down"))
