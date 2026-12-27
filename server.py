@@ -47,7 +47,7 @@ HOST_URL = (
     or os.environ.get("WECHAT_GUI_HOST")
     or "http://127.0.0.1:38420"
 )
-HOST_TASK = os.environ.get("GUIPILOT_TASK", "GuiPilot Host")
+HOST_TASK = os.environ.get("GUIPILOT_TASK", "GUI Pilot Host")
 DEFAULT_LANGUAGE = os.environ.get("WECHAT_OCR_LANGUAGE", "en")
 
 DATA.mkdir(parents=True, exist_ok=True)
@@ -117,7 +117,7 @@ def _request(path: str, payload: dict[str, Any] | None = None,
 
 def pilot_healthy() -> bool:
     try:
-        return _request("/health", timeout=2.0).get("host") == "t3-gui-pilot"
+        return _request("/health", timeout=2.0).get("host") in {"gui-pilot", "t3-gui-pilot"}
     except Exception:
         return False
 
@@ -127,11 +127,17 @@ def ensure_pilot() -> None:
         return
     log("GuiPilot host down, trying to start it")
     try:
-        subprocess.run(
-            ["schtasks.exe", "/Run", "/TN", HOST_TASK],
-            capture_output=True, timeout=8,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        tasks = [HOST_TASK]
+        if "GUIPILOT_TASK" not in os.environ:
+            tasks.append("GuiPilot Host")  # legacy installation
+        for task in tasks:
+            result = subprocess.run(
+                ["schtasks.exe", "/Run", "/TN", task],
+                capture_output=True, timeout=8,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if result.returncode == 0:
+                break
     except Exception as exc:  # noqa: BLE001
         log(f"schtasks failed: {exc}")
     deadline = time.time() + 15
@@ -172,23 +178,31 @@ def list_wechat_windows(query: str | None = None) -> list[dict[str, Any]]:
     return out
 
 
+MAIN_TITLES = {"微信", "weixin", "wechat"}
+
+
 def resolve_window(hwnd: int | str | None = None,
-                   contact: str | None = None) -> dict[str, Any]:
+                   contact: str | None = None, *,
+                   allow_main_window: bool = False) -> dict[str, Any]:
     windows = list_wechat_windows()
     if not windows:
         raise PilotError("No open WeChat window found. Open a chat in WeChat first.")
-    if hwnd:
+    if hwnd is not None:
         for win in windows:
             if str(win.get("hwnd")) == str(hwnd):
                 return win
         raise PilotError(f"WeChat window hwnd={hwnd} not found. Candidates: "
                          + ", ".join(str(w.get("hwnd")) for w in windows))
-    if contact:
+    if contact is not None:
         wanted = _norm_contact(contact)
-        for win in windows:
-            title = _norm_contact(win.get("title") or "")
-            if wanted and wanted in title:
-                return win
+        if not wanted:
+            raise PilotError("Empty contact name.")
+        matches = [w for w in windows if _norm_contact(w.get("title")) == wanted]
+        if not matches and allow_main_window:
+            matches = [w for w in windows if _norm_contact(w.get("title")) in MAIN_TITLES]
+        if len(matches) != 1:
+            raise PilotError("No unique matching chat. Open it separately or specify hwnd.")
+        return matches[0]
     return windows[0]
 
 
@@ -200,7 +214,7 @@ def _pane_left(win: dict[str, Any]) -> int:
     """Main WeChat window: width of the conversation list; 0 for popped-out chats."""
     title = _norm_contact(str(win.get("title") or ""))
     width = int((win.get("rect") or {}).get("width") or 0)
-    if title in {"微信", "weixin"} and width >= 700:
+    if title in MAIN_TITLES and width >= 700:
         return int(width * 0.255)
     return 0
 
@@ -215,17 +229,12 @@ UI_PATTERNS = [
 ]
 UI_RE = re.compile("|".join(UI_PATTERNS))
 
-TIME_ONLY_RE = re.compile(r"^(\d{1,2})[:：](\d{2})(?:\s*(am|pm))?$", re.I)
-YESTERDAY_RE = re.compile(
-    r"^(昨天|前天)\s*(\d{1,2})[:：](\d{2})(?:\s*(am|pm))?$", re.I)
-WEEKDAY_RE = re.compile(
-    r"^(?:星期|周)([一二三四五六日天])\s*(\d{1,2})[:：](\d{2})(?:\s*(am|pm))?$", re.I)
-DATE_TIME_RE = re.compile(
-    r"^(\d{1,2})月(\d{1,2})日\s*(?:(上午|下午|凌晨|晚上|中午)\s*)?"
-    r"(\d{1,2})[:：](\d{2})$")
-FULL_DATE_RE = re.compile(
-    r"^(\d{4})年(\d{1,2})月(\d{1,2})日\s*(?:(上午|下午|凌晨|晚上|中午)\s*)?"
-    r"(\d{1,2})[:：](\d{2})$")
+CLOCK = r"(?:(上午|下午|凌晨|晚上|中午)\s*)?(\d{1,2})[:：](\d{2})(am|pm)?$"
+TIME_ONLY_RE = re.compile("^" + CLOCK, re.I)
+YESTERDAY_RE = re.compile(r"^(昨天|前天)" + CLOCK, re.I)
+WEEKDAY_RE = re.compile(r"^(?:星期|周)([一二三四五六日天])" + CLOCK, re.I)
+DATE_TIME_RE = re.compile(r"^(\d{1,2})月(\d{1,2})日" + CLOCK, re.I)
+FULL_DATE_RE = re.compile(r"^(\d{4})年(\d{1,2})月(\d{1,2})日" + CLOCK, re.I)
 SHORT_DATE_RE = re.compile(r"^(\d{1,2})月(\d{1,2})日$")
 WEEKDAY_NAMES = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5,
                  "日": 6, "天": 6}
@@ -321,62 +330,48 @@ def _resolve_ts(label: str | None, now: datetime | None = None) -> str | None:
         return None
     now = now or datetime.now()
     t = re.sub(r"\s+", "", label).replace("：", ":")
-    m = TIME_ONLY_RE.match(t)
-    if m:
-        hh, mm = int(m.group(1)), int(m.group(2))
-        suffix = (m.group(3) or "").lower()
-        hh = _apply_ampm(hh, suffix)
-        dt = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-        if dt > now + timedelta(minutes=1):
-            dt -= timedelta(days=1)
+    for pattern in (TIME_ONLY_RE, YESTERDAY_RE, WEEKDAY_RE, DATE_TIME_RE, FULL_DATE_RE):
+        match = pattern.match(t)
+        if not match:
+            continue
+        *date, prefix, hour, minute, suffix = match.groups()
+        if prefix and suffix:
+            return None
+        marker = prefix or (suffix or "").lower()
+        hh = int(hour)
+        if marker and not 1 <= hh <= 12:
+            return None
+        hh = _apply_ampm(hh, marker)
+        try:
+            dt = now.replace(hour=hh, minute=int(minute), second=0, microsecond=0)
+            if pattern is TIME_ONLY_RE:
+                if dt > now + timedelta(minutes=1):
+                    dt -= timedelta(days=1)
+            elif pattern is YESTERDAY_RE:
+                dt -= timedelta(days=1 if date[0] == "昨天" else 2)
+            elif pattern is WEEKDAY_RE:
+                back = (now.weekday() - WEEKDAY_NAMES[date[0]]) % 7
+                dt -= timedelta(days=back or 7)
+            elif pattern is DATE_TIME_RE:
+                dt = dt.replace(month=int(date[0]), day=int(date[1]))
+                if dt > now + timedelta(days=1):
+                    dt = dt.replace(year=now.year - 1)
+            else:
+                dt = dt.replace(year=int(date[0]), month=int(date[1]), day=int(date[2]))
+        except (ValueError, OverflowError):
+            return None
         return dt.isoformat(timespec="minutes")
-    m = YESTERDAY_RE.match(t)
-    if m:
-        days = 1 if m.group(1) == "昨天" else 2
-        hh = _apply_ampm(int(m.group(2)), (m.group(4) or "").lower())
-        dt = (now - timedelta(days=days)).replace(
-            hour=hh, minute=int(m.group(3)), second=0, microsecond=0)
-        return dt.isoformat(timespec="minutes")
-    m = WEEKDAY_RE.match(t)
-    if m:
-        target = WEEKDAY_NAMES[m.group(1)]
-        back = (now.weekday() - target) % 7
-        back = 7 if back == 0 else back
-        hh = _apply_ampm(int(m.group(2)), (m.group(4) or "").lower())
-        dt = (now - timedelta(days=back)).replace(
-            hour=hh, minute=int(m.group(3)), second=0, microsecond=0)
-        return dt.isoformat(timespec="minutes")
-    m = DATE_TIME_RE.match(t)
-    if m:
-        month, day = int(m.group(1)), int(m.group(2))
-        hh = _apply_ampm(int(m.group(4)), (m.group(3) or ""))
-        dt = _safe_dt(now.year, month, day, hh, int(m.group(5)))
-        if dt and dt > now + timedelta(days=1):
-            dt = dt.replace(year=now.year - 1)
-        return dt.isoformat(timespec="minutes") if dt else None
-    m = FULL_DATE_RE.match(t)
-    if m:
-        hh = _apply_ampm(int(m.group(5)), (m.group(4) or ""))
-        dt = _safe_dt(int(m.group(1)), int(m.group(2)), int(m.group(3)),
-                      hh, int(m.group(6)))
-        return dt.isoformat(timespec="minutes") if dt else None
     return None
 
 
 def _apply_ampm(hour: int, suffix: str) -> int:
-    if suffix == "pm" and hour < 12:
+    if suffix in {"pm", "下午", "晚上"} and hour < 12:
         return hour + 12
-    if suffix == "am" and hour == 12:
+    if suffix == "中午" and hour < 11:
+        return hour + 12
+    if suffix in {"am", "上午", "凌晨"} and hour == 12:
         return 0
-    # Chinese markers arrive through DATE_TIME_RE only; handled there.
     return hour
-
-
-def _safe_dt(year: int, month: int, day: int, hour: int, minute: int) -> datetime | None:
-    try:
-        return datetime(year, month, day, hour, minute)
-    except ValueError:
-        return None
 
 
 def parse_screen(ocr: list[dict[str, Any]], img, width: int,
@@ -408,7 +403,7 @@ def parse_screen(ocr: list[dict[str, Any]], img, width: int,
         if b["x"] < 0 or b["x"] >= width:
             continue
         if b["bottom"] <= top and 45 <= b["x"] < width - 20:
-            if b["text"] not in {"<", "‹", "微信"}:
+            if b["text"] not in {"<", "‹"} and _norm_contact(b["text"]) not in MAIN_TITLES:
                 header_parts.append(b["text"])
             continue
         if b["y"] < top or b["y"] + b["h"] > bottom:
@@ -869,19 +864,27 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
                 max_screens: int = 20, keys_per_step: int = 8,
                 restore: bool = True, allow_main_window: bool = False,
                 start_at_bottom: bool = True, reset: bool = False) -> dict[str, Any]:
+    if type(reset) is not bool or type(allow_main_window) is not bool:
+        raise ValueError("reset and allow_main_window must be booleans")
+
+    def latest_capture(conn, name):
+        # Each merge appends a capture with an AUTOINCREMENT id, even for a
+        # watch update. Only changes to the target chat should block a reset.
+        return conn.execute(
+            "SELECT MAX(id) FROM captures WHERE contact_id = "
+            "(SELECT id FROM contacts WHERE name = ?)", (name,)).fetchone()[0]
+
     with db() as conn:
         name = default_contact(conn, contact)
         if reset:
-            cid = get_contact(conn, name)["id"]
-            conn.execute("DELETE FROM messages WHERE contact_id=?", (cid,))
-            conn.execute("DELETE FROM captures WHERE contact_id=?", (cid,))
-    win = resolve_window(hwnd, name)
+            baseline = latest_capture(conn, name)
+    win = resolve_window(hwnd, name, allow_main_window=allow_main_window)
     hwnd_val = win.get("hwnd")
     rect = win.get("rect") or {}
     width, height = int(rect.get("width") or 0), int(rect.get("height") or 0)
     pane = _pane_left(win)
     title = _norm_contact(str(win.get("title") or ""))
-    if title in {"微信", "weixin"} and not allow_main_window:
+    if title in MAIN_TITLES and not allow_main_window:
         raise PilotError(
             "Backfill needs a popped-out chat window (the main window uses the "
             "same keys for the conversation list). Double-click the chat to open "
@@ -889,7 +892,19 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
             "the message area once."
         )
 
-    added_total = 0
+    if not hwnd_val or width <= 0 or height <= 0:
+        raise PilotError("Invalid backfill window.")
+    staged = []
+
+    def capture(direction):
+        if not reset:
+            return op_capture(name, hwnd_val, direction=direction)
+        parsed = capture_screen(hwnd_val, name)
+        if not any((m.get("text") or "").strip() for m in parsed["messages"]):
+            raise PilotError("Empty screen during reset. Archive unchanged.")
+        staged.append((parsed, direction))
+        return {"screen_signature": _screen_hash(parsed)}
+
     screens = 0
     reached_top = False
     prev_sig = None
@@ -903,12 +918,10 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
         time.sleep(0.4)
 
     for i in range(max(1, min(max_screens, 300))):
-        cap = op_capture(name, hwnd_val, direction="up")
+        cap = capture("up")
         sig = cap.get("screen_signature")
+        details.append(cap)
         screens += 1
-        added_total += int(cap.get("added") or 0)
-        details.append({"screen": screens, "added": cap.get("added"),
-                        "mode": cap.get("mode"), "total": cap.get("total")})
         if i > 0 and sig == prev_sig:
             # the first key batch after a click is sometimes swallowed by Qt;
             # re-focus and try once more before calling it the top
@@ -916,12 +929,10 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
             time.sleep(0.35)
             press_key(hwnd_val, "up", keys_per_step)
             time.sleep(2.2)  # WeChat may load older pages asynchronously
-            cap = op_capture(name, hwnd_val, direction="up")
+            cap = capture("up")
             sig = cap.get("screen_signature")
+            details.append(cap)
             screens += 1
-            added_total += int(cap.get("added") or 0)
-            details.append({"screen": screens, "added": cap.get("added"),
-                            "mode": cap.get("mode"), "total": cap.get("total")})
             if sig == prev_sig:
                 reached_top = True
                 break
@@ -932,11 +943,28 @@ def op_backfill(contact: str | None, hwnd: int | str | None,
     if restore:
         press_key(hwnd_val, "pagedown", min(300, screens + 12))
         time.sleep(0.7)
-        final = op_capture(name, hwnd_val, direction="down")
-        added_total += int(final.get("added") or 0)
+        details.append(capture("down"))
 
-    return {"contact": name, "screens": screens, "added": added_total,
-            "reached_top": reached_top, "details": details[-12:]}
+    if reset:
+        # No write lock during GUI calls. Roll back all changes on a failed merge.
+        with db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if latest_capture(conn, name) != baseline:
+                raise PilotError("Archive changed during reset. Stop watching and retry.")
+            cid = get_contact(conn, name)["id"]
+            conn.execute("DELETE FROM messages WHERE contact_id=?", (cid,))
+            conn.execute("DELETE FROM captures WHERE contact_id=?", (cid,))
+            for index, (parsed, direction) in enumerate(staged):
+                get_contact(conn, name, parsed.get("header"))
+                result = merge_into_db(conn, cid, parsed, hwnd_val, direction)
+                if result["mode"] in {"empty", "unmerged"} or not result["total"]:
+                    raise PilotError("Reset could not merge all screens. Archive unchanged.")
+                details[index] = result
+
+    summary = [{"screen": i + 1, "added": cap["added"], "mode": cap["mode"],
+                "total": cap["total"]} for i, cap in enumerate(details[:screens])]
+    return {"contact": name, "screens": screens, "added": sum(c["added"] for c in details),
+            "reached_top": reached_top, "details": summary[-12:]}
 
 
 def op_status() -> dict[str, Any]:
@@ -1083,16 +1111,18 @@ def op_export(contact: str | None, format: str = "md",
 
 
 # watch mode ---------------------------------------------------------------
+_watch_lock = threading.Lock()
 _watch_stop = threading.Event()
 _watch_thread: threading.Thread | None = None
 _watch_state: dict[str, Any] = {"running": False, "last": None, "error": None}
 
 
-def watch_loop(contact: str, hwnd: int | str | None, interval: float) -> None:
+def watch_loop(contact: str, interval: float) -> None:
     _watch_state.update({"running": True, "contact": contact, "error": None})
     while not _watch_stop.wait(interval):
         try:
-            res = op_capture(contact, hwnd, direction="down")
+            # Windows can reuse a closed chat's handle for a different contact.
+            res = op_capture(contact, None, direction="down")
             _watch_state["last"] = {
                 "at": datetime.now().isoformat(timespec="seconds"),
                 "added": res.get("added"), "total": res.get("total")}
@@ -1104,30 +1134,34 @@ def watch_loop(contact: str, hwnd: int | str | None, interval: float) -> None:
 
 def op_watch(action: str, contact: str | None = None,
              interval: float = 15.0) -> dict[str, Any]:
+    with _watch_lock:
+        return _watch_action((action or "status").lower(), contact, interval)
+
+
+def _watch_action(action, contact, interval):
     global _watch_thread
-    action = (action or "status").lower()
-    if action == "stop":
+    if action == "stop" and _watch_thread:
         _watch_stop.set()
-        if _watch_thread:
-            _watch_thread.join(timeout=3)
-        _watch_thread = None
-        _watch_stop.clear()
-        return {"running": False, **_watch_state}
+        _watch_thread.join(timeout=3)
+    if _watch_thread and _watch_thread.is_alive():
+        state = {**_watch_state, "running": True}
+        if _watch_stop.is_set():
+            state.update(stopping=True, note="waiting for capture to finish")
+        elif action == "start":
+            state["note"] = "already running"
+        return state
+    _watch_thread = None
     if action == "start":
-        if _watch_thread and _watch_thread.is_alive():
-            return {"running": True, "note": "already running", **_watch_state}
         with db() as conn:
             name = default_contact(conn, contact)
-        hwnd_dict = resolve_window(None, name)
+        resolve_window(None, name)
         _watch_stop.clear()
         _watch_thread = threading.Thread(
-            target=watch_loop, args=(name, hwnd_dict.get("hwnd"),
-                                     max(3.0, float(interval))),
+            target=watch_loop, args=(name, max(3.0, float(interval))),
             daemon=True, name="wechat-chat-watch")
         _watch_thread.start()
         return {"running": True, "contact": name, "interval_s": interval}
-    return {"running": bool(_watch_thread and _watch_thread.is_alive()),
-            **_watch_state}
+    return {**_watch_state, "running": False}
 
 
 # --------------------------------------------------------------------------
@@ -1169,7 +1203,7 @@ TOOLS = [
                 "restore": {"type": "boolean", "default": True, "description": "Scroll back to newest at the end."},
                 "allow_main_window": {"type": "boolean", "default": False, "description": "Allow main-window backfill (focus the message area first)."},
                 "start_at_bottom": {"type": "boolean", "default": True, "description": "Jump to newest before walking up; false continues from the current view."},
-                "reset": {"type": "boolean", "default": False, "description": "Clear this contact's archive first (use for a clean contiguous rebuild)."},
+                "reset": {"type": "boolean", "default": False, "description": "Replace only this archive after a nonempty rebuild with no unmerged screens."},
             },
         },
     },
@@ -1242,9 +1276,9 @@ def call_tool(name: str, args: dict[str, Any]) -> Any:
                            int(args.get("max_screens", 20)),
                            int(args.get("keys_per_step", 8)),
                            bool(args.get("restore", True)),
-                           bool(args.get("allow_main_window", False)),
+                           args.get("allow_main_window", False),
                            bool(args.get("start_at_bottom", True)),
-                           bool(args.get("reset", False)))
+                           args.get("reset", False))
     if name == "chat_watch":
         return op_watch(args.get("action", "status"), args.get("contact"),
                         float(args.get("interval", 15)))

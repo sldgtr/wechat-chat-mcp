@@ -19,6 +19,10 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="wechat-chat-smoke-") as data_dir:
         env = {
             **__import__("os").environ,
+            # A test run must never enumerate real chat windows or use a real token.
+            "GUIPILOT_URL": "http://127.0.0.1:1",
+            "GUIPILOT_TOKEN": "offline-test",
+            "NO_PROXY": "127.0.0.1",
             "WECHAT_CHAT_DATA": data_dir,
             "WECHAT_CHAT_DB_PATH": str(Path(data_dir) / "chat.db"),
         }
@@ -51,17 +55,22 @@ def main() -> int:
                     "clientInfo": {"name": "smoke", "version": "0"},
                 },
             })
-            print("initialize:", recv()["result"]["serverInfo"])
+            info = recv()["result"]["serverInfo"]
+            assert info["name"] == "wechat-chat", info
+            print("initialize:", info)
             send({"jsonrpc": "2.0", "method": "notifications/initialized"})
             send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             tools = recv()["result"]["tools"]
+            assert {"chat_status", "chat_capture", "chat_backfill", "chat_watch"} <= {t["name"] for t in tools}
             print("tools:", [t["name"] for t in tools])
             send({
                 "jsonrpc": "2.0", "id": 3, "method": "tools/call",
                 "params": {"name": "chat_status", "arguments": {}},
             })
             resp = recv()
-            print("status:", resp["result"]["content"][0]["text"][:300])
+            status = json.loads(resp["result"]["content"][0]["text"])
+            assert status["pilot"] is False and status["contacts"] == [], status
+            print("status: offline, empty archive")
             proc.stdin.close()
             proc.wait(timeout=5)
         finally:

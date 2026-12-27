@@ -12,7 +12,7 @@ A small, **read-only** MCP server that captures the currently open WeChat (Windo
 ## Requirements
 
 - Windows with **WeChat 4.x** installed (process `Weixin.exe`).
-- A running **GuiPilot** host that exposes the HTTP API used here (default `http://127.0.0.1:38420`). The server expects a bearer token in `%LOCALAPPDATA%\GuiPilot\token` (or `GUIPILOT_TOKEN`). If the host is down, the server tries to start the scheduled task named by `GUIPILOT_TASK` (default `GuiPilot Host`) and reports an error if it cannot connect.
+- A running **GuiPilot** host that exposes the HTTP API used here (default `http://127.0.0.1:38420`). The server expects a bearer token in `%LOCALAPPDATA%\GuiPilot\token` (or `GUIPILOT_TOKEN`). If the host is down, the server tries to start the scheduled task named by `GUIPILOT_TASK` (default `GUI Pilot Host`) and reports an error if it cannot connect.
 - Python 3.10+ and [Pillow](https://python-pillow.org/) (`pip install -r requirements.txt`).
 
 > GuiPilot is a separate companion service that provides background window capture, Windows OCR, and posted input (`gui_windows`, `gui_snapshot`, `gui_click`, `gui_keys`). This repository contains only the MCP server; point it at your own GuiPilot host with `GUIPILOT_URL`.
@@ -78,7 +78,9 @@ chat_search(contact="Alice", query="dinner")
 chat_export(contact="Alice", format="md")
 ```
 
-For a first-time archive, use `chat_backfill(..., reset=true, start_at_bottom=true)` to capture continuously from the bottom upward and avoid gaps in the middle. `reset=true` only clears that contact's local archive; it never touches WeChat itself.
+For a first-time archive, use `chat_backfill(..., reset=true, start_at_bottom=true)` to capture continuously from the bottom upward and avoid gaps in the middle. With `reset=true`, parsed screens are buffered in memory. Only after capture finishes does one transaction replace this contact's messages and capture records. An error, empty screen or unmerged screen (including the return to the bottom) preserves the old archive. A successful run replaces **all** prior history for this contact, even if the screen limit was reached before the top. If another capture updates this chat during a rebuild, the rebuild aborts. Stop watching before retrying.
+
+Automatic targeting requires a unique full title match (ignoring whitespace and case). Use an explicit `hwnd` for an alias. With `allow_main_window=true`, backfill may use the sole main window if no title matches. Verify the active conversation yourself in both cases. If watch stop returns `stopping: true`, wait for `running: false` before restarting.
 
 ## How it works
 
@@ -109,7 +111,7 @@ For a first-time archive, use `chat_backfill(..., reset=true, start_at_bottom=tr
 | `WECHAT_GUI_HOST` | — | Legacy alias for `GUIPILOT_URL`. |
 | `GUIPILOT_TOKEN` | token file | Overrides the bearer token (else reads `%LOCALAPPDATA%\GuiPilot\token`). |
 | `WECHAT_GUI_TOKEN` | — | Legacy alias for `GUIPILOT_TOKEN`. |
-| `GUIPILOT_TASK` | `GuiPilot Host` | Scheduled task name the server tries to start when GuiPilot is down. |
+| `GUIPILOT_TASK` | `GUI Pilot Host` | Default falls back to `GuiPilot Host` on launch failure. Explicit settings take precedence. |
 
 Files created at runtime:
 
@@ -122,6 +124,7 @@ Files created at runtime:
 ## Smoke test
 
 ```powershell
+python -B -m unittest -v test_offline
 python test_mcp.py
 ```
 
@@ -133,7 +136,7 @@ The test starts `server.py` over stdio using the current Python interpreter and 
 - **Backfill does not move**: make sure you are in a popped-out chat window; click once inside the message area and retry. If it still does not move, restart the GuiPilot host.
 - **Unmerged screen**: the screen does not align with the existing archive (OCR jitter or skipped lines). Retry with a smaller `keys_per_step`, or rebuild with `reset=true`.
 - **Stuck at the top**: WeChat loads older pages asynchronously near the top. The server retries once after a 2-second wait; if needed, call `chat_backfill(start_at_bottom=false, restore=false)` again to continue from the current position.
-- **Wrong contact**: `chat_capture` matches the window title against `contact`. Popped-out windows are titled with the contact name; the main window is titled "WeChat"/"微信", so capturing from the main window requires an explicit `contact` and only captures the currently selected conversation.
+- **Wrong contact**: `chat_capture` matches the window title against `contact`. Popped-out windows are titled with the contact name; the main window is titled "WeChat"/"微信", so capturing from the main window requires an explicit `hwnd` and `contact` and only captures the currently selected conversation.
 
 ## Privacy and disclaimer
 
@@ -159,7 +162,7 @@ MIT — see [LICENSE](LICENSE).
 ## 依赖
 
 - Windows，已安装**微信 4.x**（进程 `Weixin.exe`）。
-- 可用的 **GuiPilot** 宿主，提供本工具调用的 HTTP API（默认 `http://127.0.0.1:38420`）。Bearer Token 默认从 `%LOCALAPPDATA%\GuiPilot\token` 读取，也可用 `GUIPILOT_TOKEN` 指定。宿主未运行时，工具会尝试启动 `GUIPILOT_TASK` 指定的计划任务（默认 `GuiPilot Host`），仍连不上会报错。
+- 可用的 **GuiPilot** 宿主，提供本工具调用的 HTTP API（默认 `http://127.0.0.1:38420`）。Bearer Token 默认从 `%LOCALAPPDATA%\GuiPilot\token` 读取，也可用 `GUIPILOT_TOKEN` 指定。宿主未运行时，工具会尝试启动 `GUIPILOT_TASK` 指定的计划任务（默认 `GUI Pilot Host`），仍连不上会报错。
 - Python 3.10+ 和 [Pillow](https://python-pillow.org/)（`pip install -r requirements.txt`）。
 
 > GuiPilot 是独立配套服务，提供后台窗口截图、Windows OCR 和按键/点击投递（`gui_windows`、`gui_snapshot`、`gui_click`、`gui_keys`）。本仓库只包含 MCP 服务端，请用 `GUIPILOT_URL` 指向你自己的 GuiPilot 宿主。
@@ -225,7 +228,9 @@ chat_search(contact="Alice", query="晚饭")
 chat_export(contact="Alice", format="md")
 ```
 
-第一次建档建议用 `chat_backfill(..., reset=true, start_at_bottom=true)` 从底部往上连续抓，避免从半截开始导致中间空洞。`reset=true` 只清空该联系人的本地归档，不会动微信本身。
+第一次建档建议用 `chat_backfill(..., reset=true, start_at_bottom=true)` 从底部往上连续抓，避免从半截开始导致中间空洞。开启 `reset=true` 后，解析结果先暂存内存，抓取结束后再用一个事务替换该联系人的消息和抓取记录。任何一屏为空、无法合并或运行出错都会保留原档，恢复到底部的那一屏也算在内。**即使因屏数上限没抓到顶部，成功后也会替换该联系人的全部旧记录。** 重建期间如果有其他抓取写入同一会话，重建会中止并保留并发写入的记录。请先停止监听再试。
+
+自动选窗按完整标题匹配，忽略空白和大小写，必须唯一命中。归档名和窗口标题不同可指定 `hwnd`。回填时显式传入 `allow_main_window=true` 且没有匹配标题时，可使用唯一主窗口。这两种情况都请自行核对当前会话。停止监听返回 `stopping: true` 时，等 `running: false` 再重启。
 
 ## 工作方式
 
@@ -256,7 +261,7 @@ chat_export(contact="Alice", format="md")
 | `WECHAT_GUI_HOST` | — | `GUIPILOT_URL` 的旧别名。 |
 | `GUIPILOT_TOKEN` | 读取 token 文件 | 覆盖 Bearer Token（否则读 `%LOCALAPPDATA%\GuiPilot\token`）。 |
 | `WECHAT_GUI_TOKEN` | — | `GUIPILOT_TOKEN` 的旧别名。 |
-| `GUIPILOT_TASK` | `GuiPilot Host` | GuiPilot 未运行时尝试启动的计划任务名。 |
+| `GUIPILOT_TASK` | `GUI Pilot Host` | 默认任务启动失败再试旧名 `GuiPilot Host`，显式配置时只用指定名称。 |
 
 运行时生成的文件：
 
@@ -269,6 +274,7 @@ chat_export(contact="Alice", format="md")
 ## 冒烟测试
 
 ```powershell
+python -B -m unittest -v test_offline
 python test_mcp.py
 ```
 
@@ -280,7 +286,7 @@ python test_mcp.py
 - **backfill 不动**：确认当前是独立聊天窗口；先在窗口消息区点一下再试。仍不动就重启 GuiPilot 宿主。
 - **unmerged 屏幕**：该屏和已有归档对不上（OCR 波动或跳屏）。用更小的 `keys_per_step` 重跑，必要时 `reset=true` 重建。
 - **翻到顶部不动**：微信到顶时会异步加载更早的页。工具会自动等 2 秒重试一次；仍不动就再调一次 `chat_backfill(start_at_bottom=false, restore=false)` 从当前位置继续。
-- **抓错人**：`chat_capture` 按 `contact` 匹配窗口标题。独立窗口标题就是联系人名；主窗口标题是“微信 / WeChat”，所以主窗口抓取必须显式传 `contact`，且只抓当前选中的会话。
+- **抓错人**：`chat_capture` 按 `contact` 匹配窗口标题。独立窗口标题就是联系人名；主窗口标题是“微信 / WeChat”，所以主窗口抓取必须显式传 `hwnd` 和 `contact`，且只抓当前选中的会话。
 
 ## 隐私与免责声明
 
